@@ -43,12 +43,14 @@ export const styles = StyleSheet.create({
   bombUsed: {
     opacity: 0.3,
   },
-  mazeWrapper: {
-    flex: 1,
-    width: '100%',
-    marginBottom: 20,
-    overflow: 'hidden',
-  },
+mazeWrapper: {
+  flex: 1,
+  backgroundColor: 'white',
+  // Важно для захвата жестов!
+  width: '100%',
+  height: '100%', 
+  overflow: 'hidden',
+},
   mazeContainer: {
     flex: 1,
   },

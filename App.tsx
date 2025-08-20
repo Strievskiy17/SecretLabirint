@@ -14,33 +14,46 @@ export default function App() {
   const [moves, setMoves] = useState(0);
   const [bombs, setBombs] = useState(3);
   const [discoveredCells, setDiscoveredCells] = useState<Set<string>>(new Set());
+  const [visibleWalls, setVisibleWalls] = useState<Set<string>>(new Set());
   const fadeAnim = useState(new Animated.Value(0))[0];
   
-  const pan = useRef(new Animated.ValueXY()).current;
+  const pan = useRef(new Animated.ValueXY({ x: 0, y: 0 })).current;
   const mazeOffset = useRef({ x: 0, y: 0 });
   const isPanning = useRef(false);
+  const userMovedMaze = useRef(false);
 
   // PanResponder для перетаскивания лабиринта
   const panResponder = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
-      onPanResponderGrant: () => {
+      onPanResponderGrant: (evt, gestureState) => {
         isPanning.current = true;
-      },
-      onPanResponderMove: Animated.event(
-        [
-          null,
-          { dx: pan.x, dy: pan.y }
-        ],
-        { useNativeDriver: false }
-      ),
-      onPanResponderRelease: () => {
-        isPanning.current = false;
+        userMovedMaze.current = true;
+        // Сохраняем текущее положение перед началом перемещения
         mazeOffset.current = {
           x: mazeOffset.current.x + pan.x._value,
           y: mazeOffset.current.y + pan.y._value
         };
+
         pan.setValue({ x: 0, y: 0 });
+      },
+      onPanResponderMove: (evt, gestureState) => {
+        pan.setValue({ x: gestureState.dx, y: gestureState.dy });
+        console.log(gestureState.dx);
+        console.log(gestureState.dy);
+
+      },
+      onPanResponderRelease: () => {
+        isPanning.current = false;
+        // Сохраняем окончательное положение
+        mazeOffset.current = {
+          x: mazeOffset.current.x + pan.x._value,
+          y: mazeOffset.current.y + pan.y._value
+        };
+        console.log("mazeOffset.current.x: " + mazeOffset.current.x);
+        console.log("mazeOffset.current.y: "+mazeOffset.current.y);
+
+        pan.setValue({ x: mazeOffset.current.x, y: mazeOffset.current.y });
       },
     })
   ).current;
@@ -51,6 +64,7 @@ export default function App() {
     
     const newMaze = generateEmptyMaze();
     const newDiscoveredCells = new Set<string>();
+    const newVisibleWalls = new Set<string>();
     
     // Устанавливаем выход
     newMaze[exit.y][exit.x].isExit = true;
@@ -119,10 +133,10 @@ export default function App() {
         break;
     }
 
-    // Открываем стартовую клетку
+    // Открываем только стартовую клетку
     newMaze[start.y][start.x].discovered = true;
     newDiscoveredCells.add(`${start.x},${start.y}`);
-
+    
     // Сбрасываем visited
     for (let y = 0; y < MAZE_SIZE; y++) {
       for (let x = 0; x < MAZE_SIZE; x++) {
@@ -135,16 +149,22 @@ export default function App() {
     setMoves(0);
     setBombs(3);
     setDiscoveredCells(newDiscoveredCells);
+    setVisibleWalls(newVisibleWalls);
     
-    // Центрируем лабиринт на игроке
+    userMovedMaze.current = false;
+    
     const centerX = width / 2 - (start.x * CELL_SIZE + CELL_SIZE / 2);
-    const centerY = height / 2 - (start.y * CELL_SIZE + CELL_SIZE / 2) - 100;
+    const centerY = height / 2 - ((start.y + 1) * CELL_SIZE + CELL_SIZE / 2) - 100;
     mazeOffset.current = { x: centerX, y: centerY };
     pan.setValue({ x: 0, y: 0 });
   };
 
-  // Анимация красного экрана
-  const showHitAnimation = () => {
+  // Анимация красного экрана и показ стены
+  const showHitAnimation = (cell: Cell, direction: Direction) => {
+    // Делаем стену видимой
+    const wallKey = `${cell.x},${cell.y},${direction}`;
+    setVisibleWalls(prev => new Set(prev).add(wallKey));
+    
     Animated.sequence([
       Animated.timing(fadeAnim, {
         toValue: 1,
@@ -164,7 +184,7 @@ export default function App() {
     setPlayerDirection(direction);
   };
 
-  // Движение игрока (ваша версия)
+  // Движение игрока
   const movePlayer = () => {
     if (isPanning.current) return;
     
@@ -176,53 +196,66 @@ export default function App() {
     let newX = x;
     let newY = y;
     let moved = false;
+    let hitDirection: Direction | null = null;
 
     switch (playerDirection) {
       case 'up':
         if (!currentCell.walls.top || currentCell.blownWalls?.top) {
           newY = y - 1;
           moved = true;
+        } else {
+          hitDirection = 'up';
         }
         break;
       case 'down':
         if (!currentCell.walls.bottom || currentCell.blownWalls?.bottom) {
           newY = y + 1;
           moved = true;
+        } else {
+          hitDirection = 'down';
         }
         break;
       case 'left':
         if (!currentCell.walls.left || currentCell.blownWalls?.left) {
           newX = x - 1;
           moved = true;
+        } else {
+          hitDirection = 'left';
         }
         break;
       case 'right':
         if (!currentCell.walls.right || currentCell.blownWalls?.right) {
           newX = x + 1;
           moved = true;
+        } else {
+          hitDirection = 'right';
         }
         break;
     }
 
     if (moved) {
-      // Проверяем, не выходит ли игрок за границы
       if (newX >= 0 && newX < MAZE_SIZE && newY >= 0 && newY < MAZE_SIZE) {
-        // Открываем новую клетку
         const updatedDiscoveredCells = new Set(discoveredCells);
         updatedDiscoveredCells.add(`${newX},${newY}`);
+        
         setDiscoveredCells(updatedDiscoveredCells);
         
         const newMaze = maze.map(row => [...row]);
         newMaze[newY][newX].discovered = true;
+        
         setMaze(newMaze);
 
         setPlayerPosition({ x: newX, y: newY });
         setMoves(prev => prev + 1);
         
-        // Проверяем победу - если игрок вышел через выход
-        const newCell = newMaze[newY][newX];
+        if (!userMovedMaze.current) {
+          const centerX = width / 2 - (newX * CELL_SIZE + CELL_SIZE / 2);
+          const centerY = height / 2 - ((newY + 1) * CELL_SIZE + CELL_SIZE / 2) - 100;
+          mazeOffset.current = { x: centerX, y: centerY };
+          pan.setValue({ x: 0, y: 0 });
+        }
+        
       } else {
-        // Игрок пытается выйти за границы - проверяем, это выход?
         const currentCell = maze[y][x];
         if (currentCell.isExit) {
           let isExiting = false;
@@ -249,12 +282,12 @@ export default function App() {
             return;
           }
         }
-        // Если не выход, то стена
-        showHitAnimation();
+        showHitAnimation(currentCell, playerDirection);
+        setMoves(prev => prev + 1); // Попытка пройти через стену - ход
       }
-    } else {
-      // Столкновение со стеной - анимация
-      showHitAnimation();
+    } else if (hitDirection) {
+      showHitAnimation(currentCell, hitDirection);
+      setMoves(prev => prev + 1); // Попытка пройти через стену - ход
     }
   };
 
@@ -274,7 +307,6 @@ export default function App() {
     let newY = y;
     let canExplode = false;
 
-    // Проверяем, есть ли стена в направлении взрыва
     switch (playerDirection) {
       case 'up':
         canExplode = currentCell.walls.top && y > 0;
@@ -295,10 +327,8 @@ export default function App() {
     }
 
     if (canExplode) {
-      // Взрываем стену и перемещаемся
       const newMaze = maze.map(row => [...row]);
       
-      // Помечаем стену как взорванную
       if (!newMaze[y][x].blownWalls) {
         newMaze[y][x].blownWalls = { top: false, right: false, bottom: false, left: false };
       }
@@ -326,39 +356,55 @@ export default function App() {
           break;
       }
 
-      // Открываем новую клетку
       const updatedDiscoveredCells = new Set(discoveredCells);
       updatedDiscoveredCells.add(`${newX},${newY}`);
+      
       setDiscoveredCells(updatedDiscoveredCells);
       
       newMaze[newY][newX].discovered = true;
+      
       setMaze(newMaze);
 
       setPlayerPosition({ x: newX, y: newY });
       setMoves(prev => prev + 1);
       setBombs(prev => prev - 1);
       
+      if (!userMovedMaze.current) {
+        const centerX = width / 2 - (newX * CELL_SIZE + CELL_SIZE / 2);
+        const centerY = height / 2 - ((newY + 1) * CELL_SIZE + CELL_SIZE / 2) - 100;
+        mazeOffset.current = { x: centerX, y: centerY };
+        pan.setValue({ x: 0, y: 0 });
+      }
+      
     } else {
-      // Если стены нет, просто перемещаемся и тратим бомбу
       if (newX >= 0 && newX < MAZE_SIZE && newY >= 0 && newY < MAZE_SIZE) {
         const updatedDiscoveredCells = new Set(discoveredCells);
         updatedDiscoveredCells.add(`${newX},${newY}`);
+        
         setDiscoveredCells(updatedDiscoveredCells);
         
         const newMaze = maze.map(row => [...row]);
         newMaze[newY][newX].discovered = true;
+        
         setMaze(newMaze);
 
         setPlayerPosition({ x: newX, y: newY });
         setMoves(prev => prev + 1);
         setBombs(prev => prev - 1);
+        
+        if (!userMovedMaze.current) {
+          const centerX = width / 2 - (newX * CELL_SIZE + CELL_SIZE / 2);
+          const centerY = height / 2 - ((newY + 1) * CELL_SIZE + CELL_SIZE / 2) - 100;
+          mazeOffset.current = { x: centerX, y: centerY };
+          pan.setValue({ x: 0, y: 0 });
+        }
       } else {
         Alert.alert('Нельзя взорвать!', 'Здесь нельзя использовать бомбу');
+        setMoves(prev => prev + 1); // Попытка использовать бомбу - ход
       }
     }
   };
 
-  // Инициализация при загрузке
   useEffect(() => {
     generateMaze();
   }, []);
@@ -395,23 +441,16 @@ export default function App() {
     );
   };
 
+  const shouldShowWall = (cell: Cell, wallType: keyof typeof styles) => {
+    const wallKey = `${cell.x},${cell.y},${wallType}`;
+    return visibleWalls.has(wallKey) || cell.blownWalls?.[wallType];
+  };
+
   const renderCell = (cell: Cell) => {
     const isDiscovered = discoveredCells.has(`${cell.x},${cell.y}`);
-    const isCurrent = cell.x === playerPosition.x && cell.y === playerPosition.y;
     
-    if (!isDiscovered && !isCurrent) {
-      return (
-        <View key={`${cell.x}-${cell.y}`} style={[
-          styles.cell,
-          styles.fog,
-          { 
-            width: VISIBLE_CELL_SIZE, 
-            height: VISIBLE_CELL_SIZE,
-            left: cell.x * CELL_SIZE + (CELL_SIZE - VISIBLE_CELL_SIZE) / 2,
-            top: cell.y * CELL_SIZE + (CELL_SIZE - VISIBLE_CELL_SIZE) / 2,
-          }
-        ]} />
-      );
+    if (!isDiscovered) {
+      return null;
     }
 
     return (
@@ -422,218 +461,71 @@ export default function App() {
           height: VISIBLE_CELL_SIZE,
           left: cell.x * CELL_SIZE + (CELL_SIZE - VISIBLE_CELL_SIZE) / 2,
           top: cell.y * CELL_SIZE + (CELL_SIZE - VISIBLE_CELL_SIZE) / 2,
+          backgroundColor: 'transparent', // Прозрачный фон
         }
       ]}>
-        {/* Стены */}
-        {cell.walls.top && isDiscovered && !cell.blownWalls?.top && (
+        {/* Стены показываем только если они видимы или взорваны */}
+        {cell.walls.top && shouldShowWall(cell, 'top') && (
           <View style={[
             styles.wall, 
             styles.wallTop, 
             { width: VISIBLE_CELL_SIZE },
-            cell.isExit && cell.exitDirection === 'up' && styles.exitWall
-          ]} />
+            cell.isExit && cell.exitDirection === 'up' && styles.exitWall,
+            cell.blownWalls?.top && styles.blownWall
+          ]}>
+            {cell.blownWalls?.top && <Text style={styles.blownWallText}>💥</Text>}
+          </View>
         )}
-        {cell.walls.right && isDiscovered && !cell.blownWalls?.right && (
+        
+        {cell.walls.right && shouldShowWall(cell, 'right') && (
           <View style={[
             styles.wall, 
             styles.wallRight, 
             { height: VISIBLE_CELL_SIZE },
-            cell.isExit && cell.exitDirection === 'right' && styles.exitWall
-          ]} />
+            cell.isExit && cell.exitDirection === 'right' && styles.exitWall,
+            cell.blownWalls?.right && styles.blownWall
+          ]}>
+            {cell.blownWalls?.right && <Text style={styles.blownWallText}>💥</Text>}
+          </View>
         )}
-        {cell.walls.bottom && isDiscovered && !cell.blownWalls?.bottom && (
+        
+        {cell.walls.bottom && shouldShowWall(cell, 'bottom') && (
           <View style={[
             styles.wall, 
             styles.wallBottom, 
             { width: VISIBLE_CELL_SIZE },
-            cell.isExit && cell.exitDirection === 'down' && styles.exitWall
-          ]} />
+            cell.isExit && cell.exitDirection === 'down' && styles.exitWall,
+            cell.blownWalls?.bottom && styles.blownWall
+          ]}>
+            {cell.blownWalls?.bottom && <Text style={styles.blownWallText}>💥</Text>}
+          </View>
         )}
-        {cell.walls.left && isDiscovered && !cell.blownWalls?.left && (
+        
+        {cell.walls.left && shouldShowWall(cell, 'left') && (
           <View style={[
             styles.wall, 
             styles.wallLeft, 
             { height: VISIBLE_CELL_SIZE },
-            cell.isExit && cell.exitDirection === 'left' && styles.exitWall
-          ]} />
-        )}
-
-        {/* Взорванные стены (обломки) */}
-        {cell.blownWalls?.top && (
-          <View style={[styles.blownWall, styles.blownWallTop, { width: VISIBLE_CELL_SIZE }]}>
-            <Text style={styles.blownWallText}>💥</Text>
-          </View>
-        )}
-        {cell.blownWalls?.right && (
-          <View style={[styles.blownWall, styles.blownWallRight, { height: VISIBLE_CELL_SIZE }]}>
-            <Text style={styles.blownWallText}>💥</Text>
-          </View>
-        )}
-        {cell.blownWalls?.bottom && (
-          <View style={[styles.blownWall, styles.blownWallBottom, { width: VISIBLE_CELL_SIZE }]}>
-            <Text style={styles.blownWallText}>💥</Text>
-          </View>
-        )}
-        {cell.blownWalls?.left && (
-          <View style={[styles.blownWall, styles.blownWallLeft, { height: VISIBLE_CELL_SIZE }]}>
-            <Text style={styles.blownWallText}>💥</Text>
+            cell.isExit && cell.exitDirection === 'left' && styles.exitWall,
+            cell.blownWalls?.left && styles.blownWall
+          ]}>
+            {cell.blownWalls?.left && <Text style={styles.blownWallText}>💥</Text>}
           </View>
         )}
         
-        {/* Текущая позиция */}
-        {isCurrent && (
+        {cell.x === playerPosition.x && cell.y === playerPosition.y && (
           <View style={[styles.currentPosition, { width: VISIBLE_CELL_SIZE * 0.6, height: VISIBLE_CELL_SIZE * 0.6 }]}>
             <Text style={styles.currentText}>⭐</Text>
           </View>
         )}
 
-        {/* Маркер выхода */}
-        {cell.isExit && isDiscovered && (
+        {cell.isExit && (
           <View style={[styles.exitMarker, { width: VISIBLE_CELL_SIZE * 0.3, height: VISIBLE_CELL_SIZE * 0.3 }]}>
             <Text style={styles.exitMarkerText}>🚪</Text>
           </View>
         )}
       </View>
     );
-  };
-
-  const renderBorderCells = () => {
-    const borderCells = [];
-    
-    // Верхняя граница
-    for (let x = -1; x <= MAZE_SIZE; x++) {
-      borderCells.push(
-        <View
-          key={`top-${x}`}
-          style={[
-            styles.borderCell,
-            {
-              left: x * CELL_SIZE,
-              top: -1 * CELL_SIZE,
-              width: CELL_SIZE,
-              height: CELL_SIZE,
-            }
-          ]}
-        />
-      );
-    }
-    
-    // Нижняя граница
-    for (let x = -1; x <= MAZE_SIZE; x++) {
-      borderCells.push(
-        <View
-          key={`bottom-${x}`}
-          style={[
-            styles.borderCell,
-            {
-              left: x * CELL_SIZE,
-              top: MAZE_SIZE * CELL_SIZE,
-              width: CELL_SIZE,
-              height: CELL_SIZE,
-            }
-          ]}
-        />
-      );
-    }
-    
-    // Левая граница
-    for (let y = 0; y < MAZE_SIZE; y++) {
-      borderCells.push(
-        <View
-          key={`left-${y}`}
-          style={[
-            styles.borderCell,
-            {
-              left: -1 * CELL_SIZE,
-              top: y * CELL_SIZE,
-              width: CELL_SIZE,
-              height: CELL_SIZE,
-            }
-          ]}
-        />
-      );
-    }
-    
-    // Правая граница
-    for (let y = 0; y < MAZE_SIZE; y++) {
-      borderCells.push(
-        <View
-          key={`right-${y}`}
-          style={[
-            styles.borderCell,
-            {
-              left: MAZE_SIZE * CELL_SIZE,
-              top: y * CELL_SIZE,
-              width: CELL_SIZE,
-              height: CELL_SIZE,
-            }
-          ]}
-        />
-      );
-    }
-    
-    // Угловые клетки
-    borderCells.push(
-      <View
-        key="corner-tl"
-        style={[
-          styles.borderCell,
-          {
-            left: -1 * CELL_SIZE,
-            top: -1 * CELL_SIZE,
-            width: CELL_SIZE,
-            height: CELL_SIZE,
-          }
-        ]}
-      />
-    );
-    
-    borderCells.push(
-      <View
-        key="corner-tr"
-        style={[
-          styles.borderCell,
-          {
-            left: MAZE_SIZE * CELL_SIZE,
-            top: -1 * CELL_SIZE,
-            width: CELL_SIZE,
-            height: CELL_SIZE,
-          }
-        ]}
-      />
-    );
-    
-    borderCells.push(
-      <View
-        key="corner-bl"
-        style={[
-          styles.borderCell,
-          {
-            left: -1 * CELL_SIZE,
-            top: MAZE_SIZE * CELL_SIZE,
-            width: CELL_SIZE,
-            height: CELL_SIZE,
-          }
-        ]}
-      />
-    );
-    
-    borderCells.push(
-      <View
-        key="corner-br"
-        style={[
-          styles.borderCell,
-          {
-            left: MAZE_SIZE * CELL_SIZE,
-            top: MAZE_SIZE * CELL_SIZE,
-            width: CELL_SIZE,
-            height: CELL_SIZE,
-          }
-        ]}
-      />
-    );
-    
-    return borderCells;
   };
 
   if (maze.length === 0) {
@@ -645,8 +537,8 @@ export default function App() {
   }
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.title}>Лабиринт с туманом войны</Text>
+    <View style={[styles.container, { backgroundColor: 'white' }]}>
+      <Text style={styles.title}>Лабиринт с ограниченной видимостью</Text>
       
       <View style={styles.stats}>
         <Text style={styles.moves}>Ходы: {moves}</Text>
@@ -660,14 +552,14 @@ export default function App() {
         </View>
       </View>
       
-      <View style={styles.mazeWrapper}>
+      <View style={[styles.mazeWrapper, { backgroundColor: 'white' }]}>
         <Animated.View 
           style={[
             styles.mazeContainer,
             {
               transform: [
-                { translateX: pan.x },
-                { translateY: pan.y }
+                { translateX: pan.x._value + mazeOffset.current.x },
+                { translateY: pan.y._value + mazeOffset.current.y }
               ]
             }
           ]}
@@ -678,11 +570,9 @@ export default function App() {
             { 
               width: CELL_SIZE * MAZE_SIZE, 
               height: CELL_SIZE * MAZE_SIZE,
-              left: mazeOffset.current.x,
-              top: mazeOffset.current.y
+              backgroundColor: 'transparent', // Прозрачный фон лабиринта
             }
           ]}>
-            {renderBorderCells()}
             {maze.flat().map(renderCell)}
             {renderPlayer()}
           </View>
@@ -725,7 +615,7 @@ export default function App() {
           <TouchableOpacity 
             style={[styles.directionButton, playerDirection === 'down' && styles.activeDirection]}
             onPress={() => rotatePlayer('down')}
-          >
+            >
             <Text style={styles.directionText}>↓</Text>
           </TouchableOpacity>
         </View>
